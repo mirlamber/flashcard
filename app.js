@@ -1410,7 +1410,7 @@ class CartoClasseApp {
                                 </div>
                             </div>
                             <select onchange="app.selectTeacherChapter(this.value)" class="w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm font-semibold text-slate-800">
-                                ${theme.chapters.map(c => `<option value="${c.id}" ${c.id === chapter.id ? 'selected' : ''}>${this.escapeHtml(c.title)} (${c.cards.length})</option>`).join('')}
+                                ${theme.chapters.map(c => `<option value="${c.id}" ${c.id === chapter.id ? 'selected' : ''}>${this.escapeHtml(c.title)}</option>`).join('')}
                             </select>
                         </div>
                     `}
