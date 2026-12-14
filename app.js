@@ -1,7 +1,7 @@
 /**
  * COLLE ICI L'URL /exec DE TON APPLICATION WEB GOOGLE APPS SCRIPT
  */
-const GOOGLE_SCRIPT_URL = 'https://script.google.com/macros/s/COLLE_TON_ID_ICI/exec';
+const GOOGLE_SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbz6TZYb2KZxbdIXWvt9GSi-sdRRQJjoqJ8-6A6AJePbg4Td_Ah9VV-cRJ_XVSmsUeNWDQ/exec';
 
 const SUBJECT_THEMES = {
     indigo: {
@@ -219,30 +219,34 @@ class CartoClasseApp {
         const code = (input?.value || '').trim();
         if (!code) return;
 
-        // Vérifie le PIN directement auprès de Google Apps Script
-        if (this.isScriptConfigured()) {
-            try {
-                const response = await fetch(GOOGLE_SCRIPT_URL, {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-                    body: JSON.stringify({
-                        pin: code,
-                        curriculum: this.curriculum
-                    })
-                });
-                const result = await response.json();
-                if (!result.ok) {
-                    this.showToast('Code PIN refusé par Google Drive.');
-                    if (input) {
-                        input.value = '';
-                        input.focus();
-                    }
-                    return;
+        // Bloque si l'URL du script n'est pas configurée
+        if (!this.isScriptConfigured()) {
+            this.showToast('URL Google Apps Script manquante dans app.js.');
+            return;
+        }
+
+        // Vérifie uniquement le PIN auprès de Google Apps Script (sans envoyer curriculum)
+        try {
+            const response = await fetch(GOOGLE_SCRIPT_URL, {
+                method: 'POST',
+                headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+                body: JSON.stringify({
+                    action: 'verify',
+                    pin: code
+                })
+            });
+            const result = await response.json();
+            if (!result.ok) {
+                this.showToast('Code PIN refusé par Google Drive.');
+                if (input) {
+                    input.value = '';
+                    input.focus();
                 }
-            } catch (e) {
-                this.showToast('Impossible de vérifier le code PIN en ligne.');
                 return;
             }
+        } catch (e) {
+            this.showToast('Impossible de vérifier le code PIN en ligne.');
+            return;
         }
 
         this.teacherPin = code;
