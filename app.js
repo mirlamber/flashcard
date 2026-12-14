@@ -1,7 +1,7 @@
 /**
  * COLLE ICI L'URL /exec DE TON APPLICATION WEB GOOGLE APPS SCRIPT
  */
-const GOOGLE_SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbwZoNEpebovWPM513QM3K8NnPSl5nv2qKzDq8JlLBH6McYK11Yx_AF-1P1t7NoGhKvU7A/exec';
+const GOOGLE_SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbxjQNwvruJ1L4eeTqJEhtjNoz6jozPEdJOL65qkyV6k4dUM6PscDSB6IA0rW_-mVWfmSw/exec';
 
 const SUBJECT_THEMES = {
     indigo: {
