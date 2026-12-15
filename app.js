@@ -22,6 +22,21 @@ const SUBJECT_THEMES = {
     }
 };
 
+const DEFAULT_1ERE_EXTRA_SECTIONS = [
+    {
+        id: 'strategies',
+        title: 'Les stratégies',
+        description: 'Révisions ciblées sur les stratégies des organisations.',
+        cards: []
+    },
+    {
+        id: 'osc-publiques',
+        title: 'Les OSC / Les organisations publiques',
+        description: 'Révisions ciblées sur les organisations de la société civile et les organisations publiques.',
+        cards: []
+    }
+];
+
 const EMPTY_CURRICULUM = [
     {
         id: 'mgt-1ere',
@@ -31,7 +46,8 @@ const EMPTY_CURRICULUM = [
         color: 'indigo',
         flat: true,
         description: 'Révisions sur l’ensemble de l’année de Management 1ère STMG.',
-        cards: []
+        cards: [],
+        extraSections: JSON.parse(JSON.stringify(DEFAULT_1ERE_EXTRA_SECTIONS))
     },
     {
         id: 'msgn-term',
@@ -83,7 +99,7 @@ class CartoClasseApp {
         this.isSavingRemote = false;
         this.hasUnsavedChanges = false;
 
-        this.curriculum = this.loadLocalCurriculum();
+        this.curriculum = this.normalizeCurriculum(this.loadLocalCurriculum());
         this.masteredIds = this.loadMastery();
 
         this.mode = 'student';
@@ -93,6 +109,7 @@ class CartoClasseApp {
         this.expandedThemes = { 'msgn-t1': true, 'msgn-t2': false, 'msgn-t3': false };
 
         this.teacherSubjectId = this.curriculum[0]?.id || 'mgt-1ere';
+        this.teacherFlatSectionId = 'annee-complete';
         this.teacherThemeId = null;
         this.teacherChapterId = null;
         this.syncTeacherSelection();
@@ -105,6 +122,33 @@ class CartoClasseApp {
         this.bindKeyboard();
         this.render();
         this.fetchFromGoogleDrive();
+    }
+
+    /* =========================================================
+       NORMALISATION DES DONNÉES (COMPATIBILITÉ GOOGLE DRIVE)
+       ========================================================= */
+    normalizeCurriculum(data) {
+        if (!Array.isArray(data) || data.length === 0) {
+            return JSON.parse(JSON.stringify(EMPTY_CURRICULUM));
+        }
+        data.forEach(sub => {
+            if (sub.flat) {
+                if (!Array.isArray(sub.cards)) sub.cards = [];
+                if (!Array.isArray(sub.extraSections)) {
+                    sub.extraSections = JSON.parse(JSON.stringify(DEFAULT_1ERE_EXTRA_SECTIONS));
+                } else {
+                    DEFAULT_1ERE_EXTRA_SECTIONS.forEach(defSec => {
+                        const existing = sub.extraSections.find(s => s.id === defSec.id);
+                        if (!existing) {
+                            sub.extraSections.push(JSON.parse(JSON.stringify(defSec)));
+                        } else if (!Array.isArray(existing.cards)) {
+                            existing.cards = [];
+                        }
+                    });
+                }
+            }
+        });
+        return data;
     }
 
     /* =========================================================
@@ -125,7 +169,7 @@ class CartoClasseApp {
             const response = await fetch(GOOGLE_SCRIPT_URL);
             const data = await response.json();
             if (Array.isArray(data) && data.length > 0) {
-                this.curriculum = data;
+                this.curriculum = this.normalizeCurriculum(data);
                 this.saveLocalCurriculum();
                 this.syncTeacherSelection();
             }
@@ -151,7 +195,6 @@ class CartoClasseApp {
         this.render();
 
         try {
-            // text/plain évite le blocage CORS preflight sur Google Apps Script
             const response = await fetch(GOOGLE_SCRIPT_URL, {
                 method: 'POST',
                 headers: { 'Content-Type': 'text/plain;charset=utf-8' },
@@ -219,13 +262,11 @@ class CartoClasseApp {
         const code = (input?.value || '').trim();
         if (!code) return;
 
-        // Bloque si l'URL du script n'est pas configurée
         if (!this.isScriptConfigured()) {
             this.showToast('URL Google Apps Script manquante dans app.js.');
             return;
         }
 
-        // Vérifie uniquement le PIN auprès de Google Apps Script (sans envoyer curriculum)
         try {
             const response = await fetch(GOOGLE_SCRIPT_URL, {
                 method: 'POST',
@@ -347,12 +388,22 @@ class CartoClasseApp {
         return list;
     }
 
+    getCardsForExtraSection(subject, section) {
+        return (section?.cards || []).map(card => ({
+            ...card,
+            _subjectTitle: subject.shortTitle || subject.title,
+            _themeTitle: section.title,
+            _chapterTitle: '',
+            _color: subject.color
+        }));
+    }
+
     getCardsForSubject(subject) {
         if (subject.flat) {
             return (subject.cards || []).map(card => ({
                 ...card,
                 _subjectTitle: subject.shortTitle || subject.title,
-                _themeTitle: '',
+                _themeTitle: 'Année complète',
                 _chapterTitle: '',
                 _color: subject.color
             }));
@@ -362,6 +413,15 @@ class CartoClasseApp {
             list = list.concat(this.getCardsForTheme(subject, th));
         });
         return list;
+    }
+
+    getTotalCardsCount(subject) {
+        if (subject.flat) {
+            const mainCount = (subject.cards || []).length;
+            const extraCount = (subject.extraSections || []).reduce((acc, s) => acc + (s.cards || []).length, 0);
+            return mainCount + extraCount;
+        }
+        return this.getCardsForSubject(subject).length;
     }
 
     computeMasteryStats(cards) {
@@ -414,7 +474,13 @@ class CartoClasseApp {
         let title = '';
         let subtitle = '';
 
-        if (scopeType === 'subject' || subject.flat) {
+        if (scopeType === 'extraSection') {
+            const section = (subject.extraSections || []).find(s => s.id === themeId);
+            if (!section) return;
+            cards = this.getCardsForExtraSection(subject, section);
+            title = `${subject.shortTitle} — ${section.title}`;
+            subtitle = section.title;
+        } else if (scopeType === 'subject' || subject.flat) {
             cards = this.getCardsForSubject(subject);
             title = `${subject.shortTitle} — Année complète`;
             subtitle = subject.flat ? 'Année complète' : `${subject.themes.length} thèmes`;
@@ -554,7 +620,7 @@ class CartoClasseApp {
     }
 
     /* =========================================================
-       ESPACE ENSEIGNANT (SÉLECTION, CHAPITRES, CARTES)
+       ESPACE ENSEIGNANT (SÉLECTION, DOMAINES, CHAPITRES, CARTES)
        ========================================================= */
     syncTeacherSelection() {
         const sub = this.getSubject(this.teacherSubjectId);
@@ -563,6 +629,10 @@ class CartoClasseApp {
         if (sub.flat) {
             this.teacherThemeId = null;
             this.teacherChapterId = null;
+            const validIds = ['annee-complete', ...(sub.extraSections || []).map(s => s.id)];
+            if (!validIds.includes(this.teacherFlatSectionId)) {
+                this.teacherFlatSectionId = 'annee-complete';
+            }
             return;
         }
         const theme = sub.themes.find(t => t.id === this.teacherThemeId) || sub.themes[0];
@@ -579,6 +649,11 @@ class CartoClasseApp {
         this.render();
     }
 
+    selectTeacherFlatSection(id) {
+        this.teacherFlatSectionId = id;
+        this.render();
+    }
+
     selectTeacherTheme(id) {
         this.teacherThemeId = id;
         this.syncTeacherSelection();
@@ -590,10 +665,30 @@ class CartoClasseApp {
         this.render();
     }
 
+    getCurrentFlatDomainMeta(sub) {
+        if (this.teacherFlatSectionId === 'annee-complete') {
+            return { id: 'annee-complete', title: 'Année complète', isMain: true };
+        }
+        const sec = (sub.extraSections || []).find(s => s.id === this.teacherFlatSectionId);
+        if (sec) {
+            return { id: sec.id, title: sec.title, isMain: false };
+        }
+        return { id: 'annee-complete', title: 'Année complète', isMain: true };
+    }
+
     getEditableCardContainer() {
         const sub = this.getSubject(this.teacherSubjectId);
         if (!sub) return null;
         if (sub.flat) {
+            if (this.teacherFlatSectionId === 'annee-complete') {
+                if (!Array.isArray(sub.cards)) sub.cards = [];
+                return sub;
+            }
+            const sec = (sub.extraSections || []).find(s => s.id === this.teacherFlatSectionId);
+            if (sec) {
+                if (!Array.isArray(sec.cards)) sec.cards = [];
+                return sec;
+            }
             if (!Array.isArray(sub.cards)) sub.cards = [];
             return sub;
         }
@@ -751,7 +846,8 @@ class CartoClasseApp {
         if (!sub) return;
 
         if (sub.flat) {
-            document.getElementById('import-target-label').textContent = `${sub.shortTitle} — Année complète`;
+            const domain = this.getCurrentFlatDomainMeta(sub);
+            document.getElementById('import-target-label').textContent = `${sub.shortTitle} — ${domain.title}`;
         } else {
             const theme = sub.themes.find(t => t.id === this.teacherThemeId);
             const chapter = theme?.chapters.find(c => c.id === this.teacherChapterId);
@@ -853,13 +949,14 @@ class CartoClasseApp {
         const container = this.getEditableCardContainer();
         if (!sub || !container) return;
 
+        const suffix = sub.flat ? this.getCurrentFlatDomainMeta(sub).id : container.id;
         const rows = container.cards.map(c => `"${(c.front || '').replace(/"/g, '""')}";"${(c.back || '').replace(/"/g, '""')}"`);
         const csvContent = '\uFEFF' + rows.join('\n');
         const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
         const url = URL.createObjectURL(blob);
         const a = document.createElement('a');
         a.href = url;
-        a.download = `${sub.id}${sub.flat ? '-annee-complete' : '-' + container.id}.csv`;
+        a.download = `${sub.id}-${suffix}.csv`;
         a.click();
         URL.revokeObjectURL(url);
         this.showToast('Export CSV téléchargé.');
@@ -870,9 +967,11 @@ class CartoClasseApp {
         const container = this.getEditableCardContainer();
         if (!sub || !container) return;
 
+        const domainMeta = sub.flat ? this.getCurrentFlatDomainMeta(sub) : null;
+        const suffix = sub.flat ? domainMeta.id : container.id;
         const data = JSON.stringify({
             subject: sub.title,
-            scope: sub.flat ? 'Année complète' : container.title,
+            scope: sub.flat ? domainMeta.title : container.title,
             cards: (container.cards || []).map(c => ({ front: c.front, back: c.back }))
         }, null, 2);
 
@@ -880,7 +979,7 @@ class CartoClasseApp {
         const url = URL.createObjectURL(blob);
         const a = document.createElement('a');
         a.href = url;
-        a.download = `${sub.id}${sub.flat ? '-annee-complete' : '-' + container.id}.json`;
+        a.download = `${sub.id}-${suffix}.json`;
         a.click();
         URL.revokeObjectURL(url);
         this.showToast('Export JSON téléchargé.');
@@ -896,7 +995,12 @@ class CartoClasseApp {
         let cards = [];
         let title = '';
 
-        if (scopeType === 'subject' || subject.flat) {
+        if (scopeType === 'extraSection') {
+            const section = (subject.extraSections || []).find(s => s.id === themeId);
+            if (!section) return;
+            cards = this.getCardsForExtraSection(subject, section);
+            title = `${subject.shortTitle} — ${section.title}`;
+        } else if (scopeType === 'subject' || subject.flat) {
             cards = this.getCardsForSubject(subject);
             title = `${subject.shortTitle} — Année complète`;
         } else if (scopeType === 'theme') {
@@ -1054,6 +1158,7 @@ class CartoClasseApp {
         const subjectCards = this.getCardsForSubject(activeSubject);
         const subjectStats = this.computeMasteryStats(subjectCards);
         const expressCount = Math.min(15, subjectCards.length);
+        let continuousChapterNumber = 0;
 
         return `
             <div class="animate-fade-in space-y-6">
@@ -1068,7 +1173,7 @@ class CartoClasseApp {
                     ${this.curriculum.map(sub => {
                         const isSelected = sub.id === activeSubject.id;
                         const st = SUBJECT_THEMES[sub.color] || SUBJECT_THEMES.indigo;
-                        const count = this.getCardsForSubject(sub).length;
+                        const count = this.getTotalCardsCount(sub);
                         return `
                             <button type="button" onclick="app.selectStudentSubject('${sub.id}')"
                                 class="p-4 rounded-2xl border-2 text-left transition-all flex items-center justify-between gap-3 ${isSelected ? `bg-white ${st.border} shadow-md` : 'bg-white/70 border-slate-200/80 hover:bg-white'}">
@@ -1076,7 +1181,7 @@ class CartoClasseApp {
                                     <span class="inline-block px-2.5 py-0.5 rounded-full text-[11px] font-bold ${st.badge} mb-1">${this.escapeHtml(sub.level)}</span>
                                     <h2 class="font-display font-extrabold text-base sm:text-lg text-slate-900">${this.escapeHtml(sub.title)}</h2>
                                     <p class="text-xs text-slate-500 mt-0.5">
-                                        ${sub.flat ? `Année complète • ${count} carte(s)` : `${sub.themes.length} thèmes • ${count} carte(s)`}
+                                        ${sub.flat ? `3 domaines • ${count} carte(s)` : `${sub.themes.length} thèmes • ${count} carte(s)`}
                                     </p>
                                 </div>
                                 <div class="w-9 h-9 rounded-xl ${isSelected ? st.softBg : 'bg-slate-100'} flex items-center justify-center shrink-0">
@@ -1125,6 +1230,42 @@ class CartoClasseApp {
                     </div>
                 </div>
 
+                <!-- Encarts thématiques spécifiques à Management 1ère (sous Année complète) -->
+                ${activeSubject.flat && Array.isArray(activeSubject.extraSections) ? `
+                    <div class="space-y-3">
+                        ${activeSubject.extraSections.map(sec => {
+                            const secCards = this.getCardsForExtraSection(activeSubject, sec);
+                            const secStats = this.computeMasteryStats(secCards);
+                            return `
+                                <div class="bg-white rounded-2xl border border-slate-200/90 p-5 shadow-xs flex items-center justify-between gap-4 hover:border-indigo-200 transition-colors">
+                                    <div class="min-w-0 flex-1 space-y-1">
+                                        <div class="flex flex-wrap items-center gap-2">
+                                            <span class="inline-block px-2.5 py-0.5 rounded-full text-[11px] font-bold ${themeStyle.badge}">
+                                                ${this.escapeHtml(activeSubject.shortTitle)}
+                                            </span>
+                                            <span class="text-xs font-semibold text-slate-500">
+                                                ${secCards.length} carte(s) • Maîtrise : ${secStats.count}/${secStats.total} (${secStats.percent}%)
+                                            </span>
+                                        </div>
+                                        <h3 class="font-display font-extrabold text-base sm:text-lg text-slate-900">
+                                            ${this.escapeHtml(sec.title)}
+                                        </h3>
+                                        ${sec.description ? `<p class="text-xs text-slate-500">${this.escapeHtml(sec.description)}</p>` : ''}
+                                    </div>
+
+                                    <button type="button" onclick="app.startStudyScope('extraSection', '${activeSubject.id}', '${sec.id}')"
+                                        class="px-4 py-2.5 ${themeStyle.btn} rounded-xl text-xs sm:text-sm font-bold shadow-xs transition-transform active:scale-95 shrink-0 flex items-center gap-1.5">
+                                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" class="w-4 h-4">
+                                            <polygon points="5 3 19 12 5 21 5 3"></polygon>
+                                        </svg>
+                                        <span>Réviser (${secCards.length})</span>
+                                    </button>
+                                </div>
+                            `;
+                        }).join('')}
+                    </div>
+                ` : ''}
+
                 <!-- Section Thèmes & Chapitres (uniquement pour MSGN Terminale) -->
                 ${activeSubject.flat ? '' : `
                     <div class="space-y-4">
@@ -1137,6 +1278,10 @@ class CartoClasseApp {
                             const themeCards = this.getCardsForTheme(activeSubject, theme);
                             const themeStats = this.computeMasteryStats(themeCards);
                             const isOpen = Boolean(this.expandedThemes[theme.id]);
+                            const themeChaptersWithNumber = theme.chapters.map(ch => {
+                                continuousChapterNumber += 1;
+                                return { chapter: ch, displayNum: continuousChapterNumber };
+                            });
 
                             return `
                                 <div class="bg-white rounded-2xl border border-slate-200/90 shadow-xs overflow-hidden">
@@ -1168,13 +1313,13 @@ class CartoClasseApp {
 
                                     ${isOpen ? `
                                         <div class="divide-y divide-slate-100 border-t border-slate-200/80">
-                                            ${theme.chapters.map(ch => {
+                                            ${themeChaptersWithNumber.map(({ chapter: ch, displayNum }) => {
                                                 const chCards = this.getCardsForChapter(activeSubject, theme, ch);
                                                 const chStats = this.computeMasteryStats(chCards);
                                                 return `
                                                     <div class="p-3.5 sm:px-5 flex items-center justify-between gap-3 hover:bg-slate-50/80 transition-colors">
                                                         <div class="min-w-0 flex-1">
-                                                            <span class="text-[11px] font-bold uppercase tracking-wider text-emerald-700">Chapitre ${ch.number}</span>
+                                                            <span class="text-[11px] font-bold uppercase tracking-wider text-emerald-700">Chapitre ${displayNum}</span>
                                                             <p class="text-xs sm:text-sm font-semibold text-slate-800 truncate">${this.escapeHtml(ch.title)}</p>
                                                             <span class="text-[11px] text-slate-400">${chCards.length} carte(s) • ${chStats.count}/${chStats.total} acquises</span>
                                                         </div>
@@ -1347,9 +1492,11 @@ class CartoClasseApp {
         const sub = this.getSubject(this.teacherSubjectId);
         const st = SUBJECT_THEMES[sub.color] || SUBJECT_THEMES.indigo;
         const isFlat = Boolean(sub.flat);
+        const flatDomain = isFlat ? this.getCurrentFlatDomainMeta(sub) : null;
         const theme = isFlat ? null : (sub.themes.find(t => t.id === this.teacherThemeId) || sub.themes[0]);
         const chapter = isFlat ? null : (theme.chapters.find(c => c.id === this.teacherChapterId) || theme.chapters[0]);
-        const cardsList = isFlat ? (sub.cards || []) : chapter.cards;
+        const container = this.getEditableCardContainer();
+        const cardsList = container?.cards || [];
 
         return `
             <div class="animate-fade-in space-y-6">
@@ -1358,7 +1505,7 @@ class CartoClasseApp {
                         <span class="inline-block px-2.5 py-0.5 rounded-md bg-indigo-100 text-indigo-700 text-xs font-bold mb-1">Espace Enseignant</span>
                         <h1 class="font-display font-extrabold text-xl sm:text-2xl text-slate-900">Édition des cartes &amp; Synchronisation Drive</h1>
                         <p class="text-xs sm:text-sm text-slate-500 mt-1">
-                            Modifiez vos chapitres et cartes, puis cliquez sur <strong>Enregistrer sur Drive</strong> pour publier aux élèves.
+                            Modifiez vos domaines, chapitres et cartes, puis cliquez sur <strong>Enregistrer sur Drive</strong> pour publier aux élèves.
                         </p>
                     </div>
 
@@ -1369,7 +1516,7 @@ class CartoClasseApp {
                         </button>
 
                         ${isFlat ? `
-                            <button type="button" onclick="app.openShareModal('subject', '${sub.id}')"
+                            <button type="button" onclick="app.openShareModal('${flatDomain.isMain ? 'subject' : 'extraSection'}', '${sub.id}', '${flatDomain.id}')"
                                 class="px-3.5 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold shadow-xs">
                                 QR / Lien
                             </button>
@@ -1383,7 +1530,7 @@ class CartoClasseApp {
                 </div>
 
                 <!-- Sélecteurs en cascade -->
-                <div class="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs grid grid-cols-1 ${isFlat ? '' : 'md:grid-cols-3'} gap-4">
+                <div class="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs grid grid-cols-1 ${isFlat ? 'md:grid-cols-2' : 'md:grid-cols-3'} gap-4">
                     <div>
                         <label class="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-1.5">Matière</label>
                         <select onchange="app.selectTeacherSubject(this.value)" class="w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm font-bold text-slate-800">
@@ -1391,7 +1538,17 @@ class CartoClasseApp {
                         </select>
                     </div>
 
-                    ${isFlat ? '' : `
+                    ${isFlat ? `
+                        <div>
+                            <label class="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-1.5">Domaine</label>
+                            <select onchange="app.selectTeacherFlatSection(this.value)" class="w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm font-semibold text-slate-800">
+                                <option value="annee-complete" ${this.teacherFlatSectionId === 'annee-complete' ? 'selected' : ''}>Année complète (${(sub.cards || []).length})</option>
+                                ${(sub.extraSections || []).map(sec => `
+                                    <option value="${sec.id}" ${this.teacherFlatSectionId === sec.id ? 'selected' : ''}>${this.escapeHtml(sec.title)} (${(sec.cards || []).length})</option>
+                                `).join('')}
+                            </select>
+                        </div>
+                    ` : `
                         <div>
                             <label class="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-1.5">Thème</label>
                             <select onchange="app.selectTeacherTheme(this.value)" class="w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm font-semibold text-slate-800">
@@ -1421,8 +1578,8 @@ class CartoClasseApp {
                     <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-slate-100">
                         <div class="flex-1 space-y-3">
                             ${isFlat ? `
-                                <span class="block text-[11px] font-bold uppercase tracking-wider ${st.text} mb-1">Année complète</span>
-                                <h2 class="font-display font-bold text-base sm:text-lg text-slate-900">${this.escapeHtml(sub.title)} (${cardsList.length} carte(s))</h2>
+                                <span class="block text-[11px] font-bold uppercase tracking-wider ${st.text} mb-1">${this.escapeHtml(flatDomain.title)}</span>
+                                <h2 class="font-display font-bold text-base sm:text-lg text-slate-900">${this.escapeHtml(sub.title)} — ${this.escapeHtml(flatDomain.title)} (${cardsList.length} carte(s))</h2>
                             ` : `
                                 <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
                                     <div>
